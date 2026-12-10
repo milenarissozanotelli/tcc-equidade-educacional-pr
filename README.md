@@ -4,6 +4,8 @@ Produto de software do TCC: um pipeline de ETL em Python (F1) carrega dados púb
 modelo estrela no PostgreSQL, e um painel web em Streamlit (F2) cruza desempenho no SAEB, nível
 socioeconômico (INSE) e infraestrutura das escolas públicas de Ensino Médio do Paraná.
 
+**Painel publicado:** https://equidade-educacional-pr.streamlit.app
+
 ## Estrutura
 
 ```
