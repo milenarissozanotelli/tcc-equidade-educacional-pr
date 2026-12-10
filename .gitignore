@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.streamlit/secrets.toml
+# Bases brutas do INEP são grandes (GB) e públicas: baixe pelos links do README.
+Dados Brutos/

@@ -1,0 +1,20 @@
+[OK   ] Nenhuma escola perdida: universo=1369, dim_escola=1369, fato=1369
+[OK   ] Sem duplicidade (Código INEP / grão escola-ano): duplicadas na dim_escola=0, no fato=0
+[OK   ] Integridade referencial: fato sem escola=0, fato com contexto inexistente=0
+[OK   ] Notas SAEB na escala 0-500: 0 valores fora; min=219.36, max=369.91
+[OK   ] Taxas de rendimento entre 0 e 100: 0 valores fora
+[OK   ] Aprovação + reprovação + abandono = 100%: 0 de 1369 escolas com soma fora de 100 ± 0,5
+[OK   ] Média de nu_nota_portugues igual à fonte: fonte=284.1469, fato=284.1469
+[OK   ] Média de nu_nota_matematica igual à fonte: fonte=278.4683, fato=278.4683
+[OK   ] Cobertura INSE: 100.0% das escolas
+[OK   ] Cobertura taxas de rendimento: 100.0% das escolas
+[OK   ] Cobertura Censo (internet): 99.9% das escolas
+[AVISO] Cobertura NRE: 0.0% das escolas
+[OK   ] Linhas em dim_escola no banco: banco=1369, esperado=1369
+[OK   ] Linhas em dim_contexto no banco: banco=162, esperado=162
+[OK   ] Linhas em dim_tempo no banco: banco=1, esperado=1
+[OK   ] Linhas em fato_desempenho_escolar no banco: banco=1369, esperado=1369
+[OK   ] Média de nu_nota_portugues no banco: banco=284.14692476260046, esperado=284.1469
+[OK   ] Média de nu_nota_matematica no banco: banco=278.468261504748, esperado=278.4683
+[OK   ] Média de tx_abandono no banco: banco=0.6399561723886048, esperado=0.6400
+Tempo total: 43.9 s
