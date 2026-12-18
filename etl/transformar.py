@@ -26,15 +26,16 @@ def para_booleano(serie: pd.Series) -> pd.Series:
     return pd.to_numeric(serie, errors="coerce").map({1: True, 0: False}).astype("boolean")
 
 
-def preparar_ideb(ideb: pd.DataFrame) -> pd.DataFrame:
-    """Escolas públicas com nota do SAEB 2023 no Ensino Médio. É o universo do painel."""
+def preparar_ideb(ideb: pd.DataFrame, ano: int) -> pd.DataFrame:
+    """Escolas públicas com nota do SAEB no Ensino Médio na edição informada."""
     df = pd.DataFrame({
         "co_entidade": para_codigo(ideb["ID_ESCOLA"]),
         "no_entidade": ideb["NO_ESCOLA"].astype(str).str.strip(),
         "municipio": ideb["NO_MUNICIPIO"].astype(str).str.strip(),
         "rede": ideb["REDE"].astype(str).str.strip(),
-        "nu_nota_portugues": para_numero(ideb["VL_NOTA_PORTUGUES_2023"]),
-        "nu_nota_matematica": para_numero(ideb["VL_NOTA_MATEMATICA_2023"]),
+        "nu_nota_portugues": para_numero(ideb[f"VL_NOTA_PORTUGUES_{ano}"]),
+        "nu_nota_matematica": para_numero(ideb[f"VL_NOTA_MATEMATICA_{ano}"]),
+        "nu_ano": ano,
     })
     df = df[df["co_entidade"].notna() & df["rede"].isin(REDES_PUBLICAS)]
     df = df[df["nu_nota_portugues"].notna() | df["nu_nota_matematica"].notna()]
@@ -72,7 +73,9 @@ def preparar_censo(censo: pd.DataFrame) -> pd.DataFrame:
     return df.dropna(subset=["co_entidade"]).drop_duplicates("co_entidade")
 
 
-def montar_dim_escola(escolas: pd.DataFrame, censo: pd.DataFrame, nre: pd.DataFrame | None) -> pd.DataFrame:
+def montar_dim_escola(universo: pd.DataFrame, censo: pd.DataFrame, nre: pd.DataFrame | None) -> pd.DataFrame:
+    """Uma linha por escola, mesmo que ela apareça em várias edições. A infraestrutura é a do Censo 2023."""
+    escolas = universo.drop_duplicates("co_entidade")
     dim = escolas.merge(censo, on="co_entidade", how="left")
     # Sem registro no Censo, a dependência vem da própria planilha do IDEB.
     dim["dependencia_adm"] = dim["dependencia_adm"].fillna(dim["rede"])
@@ -93,19 +96,21 @@ def montar_dim_contexto(inse: pd.DataFrame) -> pd.DataFrame:
     return dim
 
 
-def montar_dim_tempo(ano: int) -> pd.DataFrame:
-    return pd.DataFrame({"id_tempo": [1], "nu_ano": [ano]})
+def montar_dim_tempo(anos: list[int]) -> pd.DataFrame:
+    return pd.DataFrame({"id_tempo": range(1, len(anos) + 1), "nu_ano": anos})
 
 
-def montar_fato(escolas: pd.DataFrame, inse: pd.DataFrame, dim_contexto: pd.DataFrame,
-                taxas: pd.DataFrame, id_tempo: int) -> pd.DataFrame:
-    """Grão escola-ano: uma linha por escola do universo, no ano de referência."""
-    fato = (escolas[["co_entidade", "nu_nota_portugues", "nu_nota_matematica"]]
-            .merge(inse, on="co_entidade", how="left")
+def montar_fato(universo: pd.DataFrame, inse: pd.DataFrame, dim_contexto: pd.DataFrame,
+                taxas: pd.DataFrame, dim_tempo: pd.DataFrame) -> pd.DataFrame:
+    """Grão escola-ano: uma linha por escola em cada edição do SAEB em que ela tem nota."""
+    chave = ["co_entidade", "nu_ano"]
+    fato = (universo[[*chave, "nu_nota_portugues", "nu_nota_matematica"]]
+            .merge(inse, on=chave, how="left")
             .merge(dim_contexto, on=["nu_inse_valor", "faixa_inse"], how="left")
-            .merge(taxas, on="co_entidade", how="left"))
-    fato = fato.rename(columns={"co_entidade": "co_entidade_fk", "id_contexto": "id_contexto_fk"})
+            .merge(taxas, on=chave, how="left")
+            .merge(dim_tempo, on="nu_ano", how="left"))
+    fato = fato.rename(columns={"co_entidade": "co_entidade_fk", "id_contexto": "id_contexto_fk",
+                                "id_tempo": "id_tempo_fk"})
     fato["id_contexto_fk"] = fato["id_contexto_fk"].astype("Int64")
-    fato["id_tempo_fk"] = id_tempo
     return fato[["co_entidade_fk", "id_contexto_fk", "id_tempo_fk", "nu_nota_portugues",
                  "nu_nota_matematica", "tx_aprovacao", "tx_reprovacao", "tx_abandono"]]

@@ -9,6 +9,8 @@ import argparse
 import sys
 import time
 
+import pandas as pd
+
 from etl import config, fontes, transformar as tf, validar
 
 
@@ -21,25 +23,27 @@ def executar(sem_banco: bool = False) -> int:
 
     log("Extraindo bases do INEP (recorte Paraná)...")
     ideb = fontes.ler_ideb()
-    inse = fontes.ler_inse()
-    taxas = fontes.ler_taxas()
+    inse = {ano: fontes.ler_inse(ano) for ano in config.ARQS_INSE}
+    taxas = {ano: fontes.ler_taxas(ano) for ano in config.ARQS_TAXAS}
     censo = fontes.ler_censo()
     nre = fontes.ler_nre()
-    log(f"  IDEB/SAEB EM: {len(ideb)} | INSE: {len(inse)} | Taxas: {len(taxas)} | Censo: {len(censo)} | "
+    log(f"  IDEB/SAEB EM: {len(ideb)} | INSE: {sum(map(len, inse.values()))} | Taxas: {sum(map(len, taxas.values()))} | Censo: {len(censo)} | "
         f"NRE: {'não informado' if nre is None else len(nre)}")
 
     log("Transformando...")
-    universo = tf.preparar_ideb(ideb)
-    inse_ok = tf.preparar_inse(inse)
-    inse_ok = inse_ok[inse_ok["co_entidade"].isin(universo["co_entidade"])]
-    taxas_ok = tf.preparar_taxas(taxas)
+    universo = pd.concat([tf.preparar_ideb(ideb, ano) for ano in config.ANOS], ignore_index=True)
+    inse_ok = pd.concat([tf.preparar_inse(df).assign(nu_ano=ano) for ano, df in inse.items()])
+    # Só os contextos usados por alguma escola-ano do universo entram na dimensão.
+    inse_ok = inse_ok.merge(universo[["co_entidade", "nu_ano"]], on=["co_entidade", "nu_ano"])
+    taxas_ok = pd.concat([tf.preparar_taxas(df).assign(nu_ano=ano) for ano, df in taxas.items()])
     censo_ok = tf.preparar_censo(censo)
 
     dim_escola = tf.montar_dim_escola(universo, censo_ok, nre)
     dim_contexto = tf.montar_dim_contexto(inse_ok)
-    dim_tempo = tf.montar_dim_tempo(config.ANO)
-    fato = tf.montar_fato(universo, inse_ok, dim_contexto, taxas_ok, id_tempo=1)
-    log(f"  Universo: {len(universo)} escolas públicas de EM no PR com nota SAEB {config.ANO}")
+    dim_tempo = tf.montar_dim_tempo(config.ANOS)
+    fato = tf.montar_fato(universo, inse_ok, dim_contexto, taxas_ok, dim_tempo)
+    por_ano = ", ".join(f"{ano}: {n}" for ano, n in universo["nu_ano"].value_counts().sort_index().items())
+    log(f"  Escolas públicas de EM no PR com nota no SAEB, por edição: {por_ano}")
 
     config.PASTA_SAIDA.mkdir(exist_ok=True)
     for nome, df in [("dim_escola", dim_escola), ("dim_contexto", dim_contexto),
@@ -47,7 +51,7 @@ def executar(sem_banco: bool = False) -> int:
         df.to_csv(config.PASTA_SAIDA / f"{nome}.csv", sep=";", index=False, encoding="utf-8-sig")
 
     log("Validando o modelo...")
-    resultados = validar.validar_modelo(universo, dim_escola, dim_contexto, fato)
+    resultados = validar.validar_modelo(universo, dim_escola, dim_contexto, dim_tempo, fato)
 
     if not any(r.critica and not r.ok for r in resultados) and not sem_banco:
         url = config.url_banco()

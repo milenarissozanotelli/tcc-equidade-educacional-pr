@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS dim_escola (
     no_entidade      VARCHAR(150) NOT NULL,
     dependencia_adm  VARCHAR(30),
     municipio        VARCHAR(100),
-    nucleo_regional  VARCHAR(100),                -- NRE (mapeamento complementar SEED-PR)
+    nucleo_regional  VARCHAR(100),                -- NRE (sites oficiais dos NREs)
     fl_internet      BOOLEAN,
     fl_laboratorio   BOOLEAN
 );
@@ -40,7 +40,7 @@ CREATE INDEX IF NOT EXISTS idx_dim_escola_nucleo_regional ON dim_escola (nucleo_
 CREATE TABLE IF NOT EXISTS dim_contexto (
     id_contexto   SERIAL PRIMARY KEY,
     nu_inse_valor NUMERIC(4,2),
-    faixa_inse    VARCHAR(20)                     -- ex: Baixo, Médio-baixo, Médio, Médio-alto, Alto
+    faixa_inse    VARCHAR(20)                     -- escala do INEP: Nível I a Nível VIII
 );
 
 CREATE INDEX IF NOT EXISTS idx_dim_contexto_faixa ON dim_contexto (faixa_inse);
@@ -84,19 +84,10 @@ CREATE INDEX IF NOT EXISTS idx_fato_escola
 COMMIT;
 
 -- ============================================================================
--- Acesso somente-leitura para o Power BI (RNF04 - seção 2.3 do TCC1)
--- Rode este bloco separadamente, ajustando a senha antes de usar.
--- Se estiver com pouco tempo, pode pular esta parte (ver "Simplificação"
--- na seção 4 do guia) e conectar o Power BI com o usuário principal.
+-- Acesso somente leitura para o painel (RNF04 - seção 2.3)
+-- O usuário painel_leitura é criado por:  python -m etl.criar_usuario_leitura
+-- Ele recebe apenas SELECT nas quatro tabelas acima.
 -- ============================================================================
--- CREATE ROLE powerbi_readonly WITH LOGIN PASSWORD 'defina-uma-senha-forte-aqui';
--- GRANT CONNECT ON DATABASE <nome_do_seu_banco> TO powerbi_readonly;
--- GRANT USAGE ON SCHEMA public TO powerbi_readonly;
--- GRANT SELECT ON dim_escola, dim_contexto, dim_tempo, fato_desempenho_escolar
---     TO powerbi_readonly;
--- -- garante que tabelas futuras criadas pelo seu usuário também fiquem
--- -- automaticamente visíveis em modo leitura para o Power BI:
--- ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO powerbi_readonly;
 
 -- ============================================================================
 -- Consultas de verificação rápida (rode depois do ETL para conferir a carga)

@@ -3,7 +3,6 @@
 Rodar localmente:  streamlit run painel/app.py
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -14,11 +13,8 @@ import streamlit as st
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from dotenv import load_dotenv  # noqa: E402
-
+from etl import config  # noqa: E402
 from etl.transformar import ORDEM_FAIXAS  # noqa: E402
-
-load_dotenv(RAIZ / ".env")
 
 CONSULTA = """
 SELECT e.co_entidade, e.no_entidade, e.dependencia_adm, e.municipio, e.nucleo_regional,
@@ -33,7 +29,7 @@ LEFT JOIN dim_contexto c ON c.id_contexto = f.id_contexto_fk
 
 @st.cache_data(ttl=3600)
 def carregar_dados() -> tuple[pd.DataFrame, str]:
-    url = os.environ.get("DATABASE_URL")
+    url = config.url_leitura()  # lê o .env ou os segredos do Streamlit
     if url:
         from etl.carregar import conectar
         return pd.read_sql(CONSULTA, conectar(url)), "PostgreSQL"
@@ -54,18 +50,22 @@ def sim_nao(valor) -> str:
 
 
 st.set_page_config(page_title="Equidade Educacional - Ensino Médio PR", layout="wide")
-dados, origem = carregar_dados()
-dados["nota_media"] = dados[["nu_nota_portugues", "nu_nota_matematica"]].mean(axis=1)
-dados["internet"] = dados["fl_internet"].map(sim_nao)
-dados["laboratorio"] = dados["fl_laboratorio"].map(sim_nao)
-faixas_presentes = [f for f in ORDEM_FAIXAS if f in set(dados["faixa_inse"].dropna())]
+todos, origem = carregar_dados()
+todos["nota_media"] = todos[["nu_nota_portugues", "nu_nota_matematica"]].mean(axis=1)
+todos["internet"] = todos["fl_internet"].map(sim_nao)
+todos["laboratorio"] = todos["fl_laboratorio"].map(sim_nao)
 
 # ---------------------------------------------------------------- filtros
 st.sidebar.header("Filtros")
-municipios = st.sidebar.multiselect("Município", sorted(dados["municipio"].unique()),
+ano = st.sidebar.selectbox("Ano do SAEB", sorted(todos["nu_ano"].unique(), reverse=True))
+dados = todos[todos["nu_ano"] == ano]
+tem_inse = dados["nu_inse_valor"].notna().any()
+faixas_presentes = [f for f in ORDEM_FAIXAS if f in set(dados["faixa_inse"].dropna())]
+
+municipios = st.sidebar.multiselect("Município", sorted(todos["municipio"].unique()),
                                     placeholder="Todos")
-if dados["nucleo_regional"].notna().any():
-    nres = st.sidebar.multiselect("Núcleo Regional (NRE)", sorted(dados["nucleo_regional"].dropna().unique()),
+if todos["nucleo_regional"].notna().any():
+    nres = st.sidebar.multiselect("Núcleo Regional (NRE)", sorted(todos["nucleo_regional"].dropna().unique()),
                                   placeholder="Todos")
 else:
     nres = []
@@ -76,24 +76,28 @@ lab = st.sidebar.radio("Laboratório de informática", ["Todos", "Sim", "Não"],
 net = st.sidebar.radio("Internet banda larga", ["Todos", "Sim", "Não"], horizontal=True)
 st.sidebar.caption(f"Fonte dos dados: {origem}")
 
-df = dados
-if municipios:
-    df = df[df["municipio"].isin(municipios)]
-if nres:
-    df = df[df["nucleo_regional"].isin(nres)]
+
+def filtrar_escolas(df: pd.DataFrame) -> pd.DataFrame:
+    """Filtros que descrevem a escola e valem para todos os anos."""
+    for coluna, valores in [("municipio", municipios), ("nucleo_regional", nres), ("dependencia_adm", redes)]:
+        if valores:
+            df = df[df[coluna].isin(valores)]
+    for coluna, valor in [("laboratorio", lab), ("internet", net)]:
+        if valor != "Todos":
+            df = df[df[coluna] == valor]
+    return df
+
+
+df = filtrar_escolas(dados)
 if faixas:
     df = df[df["faixa_inse"].isin(faixas)]
-if redes:
-    df = df[df["dependencia_adm"].isin(redes)]
-if lab != "Todos":
-    df = df[df["laboratorio"] == lab]
-if net != "Todos":
-    df = df[df["internet"] == net]
 
 # ---------------------------------------------------------------- cabeçalho e indicadores
 st.title("Equidade Educacional no Ensino Médio do Paraná")
-st.caption("Escolas públicas com resultado no SAEB 2023. Fontes: INEP (IDEB/SAEB, INSE, Censo Escolar e "
-           "Taxas de Rendimento 2023).")
+st.caption(f"Escolas públicas com resultado no SAEB {ano}. Fontes: INEP (IDEB/SAEB, INSE, Taxas de Rendimento e "
+           "Censo Escolar) e Secretaria da Educação do Paraná (NRE). Laboratório e internet: Censo Escolar 2023.")
+if not tem_inse:
+    st.info(f"O INEP não publicou o INSE por escola em {ano}: as análises por nível socioeconômico ficam vazias.")
 
 if df.empty:
     st.warning("Nenhuma escola atende aos filtros selecionados.")
@@ -106,55 +110,79 @@ c3.metric("Nota média MT", f"{df['nu_nota_matematica'].mean():.1f}")
 c4.metric("Aprovação média", f"{df['tx_aprovacao'].mean():.1f}%")
 c5.metric("Abandono médio", f"{df['tx_abandono'].mean():.1f}%")
 
-# ---------------------------------------------------------------- gráficos
-esq, dir_ = st.columns(2)
-with esq:
-    st.subheader("Nível socioeconômico × desempenho")
-    fig = px.scatter(df, x="nu_inse_valor", y="nota_media", color="laboratorio",
-                     hover_name="no_entidade", hover_data={"municipio": True, "nu_inse_valor": ":.2f",
-                                                           "nota_media": ":.1f", "laboratorio": False},
-                     labels={"nu_inse_valor": "INSE da escola", "nota_media": "Nota média SAEB (LP+MT)/2",
-                             "laboratorio": "Laboratório"},
-                     color_discrete_map={"Sim": "#1f77b4", "Não": "#ff7f0e", "Sem informação": "#9e9e9e"})
-    st.plotly_chart(fig)
-    r = df["nu_inse_valor"].corr(df["nota_media"])
-    if pd.notna(r):
-        st.caption(f"Correlação de Pearson entre INSE e nota média nas escolas filtradas: r = {r:.2f}")
-
-with dir_:
-    st.subheader("Nota média por faixa do INSE e laboratório")
-    tabela = (df.dropna(subset=["faixa_inse"])
-              .pivot_table(index="faixa_inse", columns="laboratorio", values="nota_media", aggfunc="mean")
-              .reindex([f for f in faixas_presentes if f in set(df["faixa_inse"])]))
-    fig = px.imshow(tabela, text_auto=".1f", aspect="auto", color_continuous_scale="Blues",
-                    labels={"x": "Laboratório de informática", "y": "Faixa do INSE", "color": "Nota média"})
-    st.plotly_chart(fig)
-
-st.subheader("Taxas de rendimento por faixa do INSE")
-fluxo = (df.dropna(subset=["faixa_inse"]).groupby("faixa_inse")[["tx_aprovacao", "tx_reprovacao", "tx_abandono"]]
-         .mean().reindex([f for f in faixas_presentes if f in set(df["faixa_inse"])]).reset_index()
-         .melt(id_vars="faixa_inse", var_name="taxa", value_name="percentual"))
-fluxo["taxa"] = fluxo["taxa"].map({"tx_aprovacao": "Aprovação", "tx_reprovacao": "Reprovação",
-                                   "tx_abandono": "Abandono"})
-fig = px.bar(fluxo, x="faixa_inse", y="percentual", color="taxa", barmode="group", text_auto=".1f",
-             labels={"faixa_inse": "Faixa do INSE", "percentual": "% (média das escolas)", "taxa": ""})
-st.plotly_chart(fig)
-
-# ---------------------------------------------------------------- destaques (outliers positivos)
-st.subheader("Escolas que superam o esperado para o seu contexto")
-st.caption("Escolas com INSE abaixo da mediana do Paraná e nota média acima da mediana do Paraná.")
-med_inse, med_nota = dados["nu_inse_valor"].median(), dados["nota_media"].median()
-destaque = df[(df["nu_inse_valor"] < med_inse) & (df["nota_media"] > med_nota)]
-
-colunas = {"no_entidade": "Escola", "municipio": "Município", "dependencia_adm": "Rede",
+colunas = {"no_entidade": "Escola", "municipio": "Município", "nucleo_regional": "NRE",
+           "dependencia_adm": "Rede",
            "faixa_inse": "Faixa INSE", "nu_inse_valor": "INSE", "nu_nota_portugues": "Nota LP",
            "nu_nota_matematica": "Nota MT", "tx_aprovacao": "Aprovação %", "tx_abandono": "Abandono %",
            "laboratorio": "Laboratório", "internet": "Internet"}
-if destaque.empty:
-    st.info("Nenhuma escola nesse perfil com os filtros atuais.")
+
+# ---------------------------------------------------------------- gráficos
+if tem_inse:
+    esq, dir_ = st.columns(2)
+    with esq:
+        st.subheader("Nível socioeconômico × desempenho")
+        fig = px.scatter(df, x="nu_inse_valor", y="nota_media", color="laboratorio",
+                         hover_name="no_entidade", hover_data={"municipio": True, "nu_inse_valor": ":.2f",
+                                                               "nota_media": ":.1f", "laboratorio": False},
+                         labels={"nu_inse_valor": "INSE da escola", "nota_media": "Nota média SAEB (LP+MT)/2",
+                                 "laboratorio": "Laboratório"},
+                         color_discrete_map={"Sim": "#1f77b4", "Não": "#ff7f0e", "Sem informação": "#9e9e9e"})
+        st.plotly_chart(fig)
+        r = df["nu_inse_valor"].corr(df["nota_media"])
+        if pd.notna(r):
+            st.caption(f"Correlação de Pearson entre INSE e nota média nas escolas filtradas: r = {r:.2f}")
+
+    with dir_:
+        st.subheader("Nota média por faixa do INSE e laboratório")
+        tabela = (df.dropna(subset=["faixa_inse"])
+                  .pivot_table(index="faixa_inse", columns="laboratorio", values="nota_media", aggfunc="mean")
+                  .reindex([f for f in faixas_presentes if f in set(df["faixa_inse"])]))
+        fig = px.imshow(tabela, text_auto=".1f", aspect="auto", color_continuous_scale="Blues",
+                        labels={"x": "Laboratório de informática", "y": "Faixa do INSE", "color": "Nota média"})
+        st.plotly_chart(fig)
+
+    st.subheader("Taxas de rendimento por faixa do INSE")
+    fluxo = (df.dropna(subset=["faixa_inse"]).groupby("faixa_inse")[["tx_aprovacao", "tx_reprovacao", "tx_abandono"]]
+             .mean().reindex([f for f in faixas_presentes if f in set(df["faixa_inse"])]).reset_index()
+             .melt(id_vars="faixa_inse", var_name="taxa", value_name="percentual"))
+    fluxo["taxa"] = fluxo["taxa"].map({"tx_aprovacao": "Aprovação", "tx_reprovacao": "Reprovação",
+                                       "tx_abandono": "Abandono"})
+    fig = px.bar(fluxo, x="faixa_inse", y="percentual", color="taxa", barmode="group", text_auto=".1f",
+                 labels={"faixa_inse": "Faixa do INSE", "percentual": "% (média das escolas)", "taxa": ""})
+    st.plotly_chart(fig)
+
+    # ---------------------------------------------------------------- destaques (outliers positivos)
+    st.subheader("Escolas que superam o esperado para o seu contexto")
+    st.caption("Escolas com INSE abaixo da mediana do Paraná e nota média acima da mediana do Paraná.")
+    med_inse, med_nota = dados["nu_inse_valor"].median(), dados["nota_media"].median()
+    destaque = df[(df["nu_inse_valor"] < med_inse) & (df["nota_media"] > med_nota)]
+
+    if destaque.empty:
+        st.info("Nenhuma escola nesse perfil com os filtros atuais.")
+    else:
+        st.dataframe(destaque.sort_values("nota_media", ascending=False)[list(colunas)].rename(columns=colunas),
+                     hide_index=True)
+
+# ---------------------------------------------------------------- evolução
+st.subheader("Evolução da nota nas mesmas escolas")
+ANOS_EVOLUCAO = [2019, 2021, 2023]
+historico = filtrar_escolas(todos[todos["nu_ano"].isin(ANOS_EVOLUCAO)]).dropna(subset=["nota_media"])
+# Só entram escolas com nota nas três edições; senão, a média mudaria só por mudar o conjunto de escolas.
+historico = historico[historico.groupby("co_entidade")["nu_ano"].transform("nunique") == len(ANOS_EVOLUCAO)]
+if historico.empty:
+    st.info("Nenhuma escola com nota em 2019, 2021 e 2023 nos filtros atuais.")
 else:
-    st.dataframe(destaque.sort_values("nota_media", ascending=False)[list(colunas)].rename(columns=colunas),
-                 hide_index=True)
+    evolucao = (historico.groupby("nu_ano")[["nu_nota_portugues", "nu_nota_matematica"]].mean().reset_index()
+                .melt(id_vars="nu_ano", var_name="disciplina", value_name="nota"))
+    evolucao["disciplina"] = evolucao["disciplina"].map({"nu_nota_portugues": "Língua Portuguesa",
+                                                         "nu_nota_matematica": "Matemática"})
+    fig = px.line(evolucao, x="nu_ano", y="nota", color="disciplina", markers=True,
+                  labels={"nu_ano": "Ano", "nota": "Nota média SAEB", "disciplina": ""})
+    fig.update_xaxes(tickvals=ANOS_EVOLUCAO)
+    st.plotly_chart(fig)
+    st.caption(f"{historico['co_entidade'].nunique()} escolas com nota em 2019, 2021 e 2023. O filtro de faixa do "
+               "INSE não se aplica aqui, porque a faixa da escola pode mudar. Em 2021, a participação no SAEB caiu "
+               "com a pandemia.")
 
 st.subheader("Todas as escolas filtradas")
 st.dataframe(df.sort_values("no_entidade")[list(colunas)].rename(columns=colunas), hide_index=True)

@@ -22,12 +22,13 @@ class Resultado:
 
 
 def validar_modelo(universo: pd.DataFrame, dim_escola: pd.DataFrame, dim_contexto: pd.DataFrame,
-                   fato: pd.DataFrame) -> list[Resultado]:
+                   dim_tempo: pd.DataFrame, fato: pd.DataFrame) -> list[Resultado]:
     r = []
-    n = len(universo)
+    n, escolas = len(universo), universo["co_entidade"].nunique()
 
-    r.append(Resultado("Nenhuma escola perdida", len(fato) == n and len(dim_escola) == n,
-                       f"universo={n}, dim_escola={len(dim_escola)}, fato={len(fato)}"))
+    r.append(Resultado("Nenhuma escola perdida", len(fato) == n and len(dim_escola) == escolas,
+                       f"fonte: {escolas} escolas e {n} pares escola-ano; "
+                       f"modelo: dim_escola={len(dim_escola)}, fato={len(fato)}"))
 
     dup_dim = int(dim_escola["co_entidade"].duplicated().sum())
     dup_fato = int(fato.duplicated(["co_entidade_fk", "id_tempo_fk"]).sum())
@@ -37,8 +38,10 @@ def validar_modelo(universo: pd.DataFrame, dim_escola: pd.DataFrame, dim_context
     orfas_escola = int((~fato["co_entidade_fk"].isin(dim_escola["co_entidade"])).sum())
     ctx = fato["id_contexto_fk"].dropna()
     orfas_ctx = int((~ctx.isin(dim_contexto["id_contexto"])).sum())
-    r.append(Resultado("Integridade referencial", orfas_escola == 0 and orfas_ctx == 0,
-                       f"fato sem escola={orfas_escola}, fato com contexto inexistente={orfas_ctx}"))
+    orfas_tempo = int((~fato["id_tempo_fk"].isin(dim_tempo["id_tempo"])).sum())
+    r.append(Resultado("Integridade referencial", orfas_escola == orfas_ctx == orfas_tempo == 0,
+                       f"fato sem escola={orfas_escola}, com contexto inexistente={orfas_ctx}, "
+                       f"sem ano={orfas_tempo}"))
 
     notas = pd.concat([fato["nu_nota_portugues"], fato["nu_nota_matematica"]]).dropna()
     fora = int(((notas < 0) | (notas > 500)).sum())
@@ -53,7 +56,7 @@ def validar_modelo(universo: pd.DataFrame, dim_escola: pd.DataFrame, dim_context
     soma = completas.sum(axis=1)
     incoerentes = int(((soma - 100).abs() > 0.5).sum())
     r.append(Resultado("Aprovação + reprovação + abandono = 100%", incoerentes == 0,
-                       f"{incoerentes} de {len(completas)} escolas com soma fora de 100 ± 0,5"))
+                       f"{incoerentes} de {len(completas)} registros com soma fora de 100 ± 0,5"))
 
     for col_fonte, col_fato in [("nu_nota_portugues", "nu_nota_portugues"),
                                 ("nu_nota_matematica", "nu_nota_matematica")]:
@@ -62,10 +65,15 @@ def validar_modelo(universo: pd.DataFrame, dim_escola: pd.DataFrame, dim_context
                            f"fonte={m_fonte:.4f}, fato={m_fato:.4f}"))
 
     # Cobertura do cruzamento: informativa (escola sem INSE/Censo/taxa continua no painel, com campo vazio).
-    for nome, serie in [("INSE", fato["id_contexto_fk"]), ("taxas de rendimento", fato["tx_aprovacao"]),
-                        ("Censo (internet)", dim_escola["fl_internet"]), ("NRE", dim_escola["nucleo_regional"])]:
+    coberturas = []
+    for id_tempo, ano in zip(dim_tempo["id_tempo"], dim_tempo["nu_ano"]):
+        do_ano = fato[fato["id_tempo_fk"] == id_tempo]
+        coberturas += [(f"INSE {ano}", do_ano["id_contexto_fk"]),
+                       (f"taxas de rendimento {ano}", do_ano["tx_aprovacao"])]
+    for nome, serie in [*coberturas, ("Censo (internet)", dim_escola["fl_internet"]),
+                        ("NRE", dim_escola["nucleo_regional"])]:
         pct = 100 * serie.notna().mean()
-        r.append(Resultado(f"Cobertura {nome}", pct >= 90, f"{pct:.1f}% das escolas", critica=False))
+        r.append(Resultado(f"Cobertura {nome}", pct >= 90, f"{pct:.1f}%", critica=False))
     return r
 
 
